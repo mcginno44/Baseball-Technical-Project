@@ -1,0 +1,151 @@
+---
+title: "Tampa Bay Rays Project"
+author: "Owen McGinnis"
+date: "2024-10-11"
+output:
+  pdf_document: default
+  html_document: default
+editor_options:
+  markdown:
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(ggplot2)
+library(dplyr)
+library(tidyverse)
+battedBallData_original = read.csv("/Users/omcginnis/Desktop/battedBallData.csv")
+```
+
+```{r}
+empties = which(is.na(battedBallData_original$speed_A))
+percent_missing = length(empties)/nrow(battedBallData_original)
+percent_missing
+```
+Barely enough to not consider CCA, time to consider imputation. 
+
+## Imputation for Speed A
+```{r}
+afromb= lm(speed_A ~ speed_B, data = battedBallData_original)
+summary(afromb)
+## not bad adj. r-squared
+```
+
+```{r}
+## speed A from speed B and launch angle B
+afromboth = lm(speed_A ~ speed_B + vangle_B, data = battedBallData_original)
+summary(afromboth)
+## pretty solid adj. r-squared
+```
+
+```{r}
+## Regression Imputation using Speed B and launch angle B to predict A
+imps_holder_spangleA = battedBallData_original
+imps_holder_spangleA[empties, "speed_A"] = predict(afromboth, newdata = imps_holder_spangleA[empties,])
+```
+
+```{r}
+delinquents2A = which(is.na(imps_holder_spangleA$speed_A))
+miss_percent = length(delinquents2A) / nrow(imps_holder_spangleA)
+miss_percent
+## checking which rows are still missing data
+```
+Below the level for CCA. These rows have no data for speed_A or speed_B, and they make up less than 10% of the data, so removing them completely will conserve information form the data set.
+
+```{r}
+cleaned_imps_holderA = imps_holder_spangleA[-delinquents2A,] ## removing the rows still missing data(those missing both speed_A and speed_B)
+##creation of the final data set
+```
+
+## Imputing for Speed B
+```{r}
+bfromboth = lm(speed_B ~ speed_A + vangle_A ,data = battedBallData_original)
+summary(bfromboth)
+## best adj. r-squared by a good margin from the other models
+```
+
+```{r}
+b_empties = which(is.na(cleaned_imps_holderA$speed_B))
+## Regression Imputation using Speed A and launch angle to predict B
+cleaned_imps_holderA[b_empties, "speed_B"] = predict(bfromboth, newdata = cleaned_imps_holderA[b_empties,])
+```
+
+```{r}
+bfromangle_and_a = lm(speed_B ~ speed_A + vangle_B, data = battedBallData_original)
+b_still_empties = which(is.na(cleaned_imps_holderA$speed_B)) ## rows that have speed_A and angle_B but no speed_A
+## Regression Imputation using Speed A and launch angle to predict B
+cleaned_imps_holderA[b_still_empties, "speed_B"] = predict(bfromangle_and_a, newdata = cleaned_imps_holderA[b_still_empties,])
+```
+
+
+```{r}
+cleanA_mean = mean(cleaned_imps_holderA$speed_A)
+cleanB_mean = mean(cleaned_imps_holderA$speed_B)
+```
+
+
+Let's impute for vangle_A from B
+```{r}
+delinquents3A = which(is.na(cleaned_imps_holderA$vangle_A))
+anglefromangleb = lm(vangle_A ~ speed_A + speed_B + vangle_B, data = cleaned_imps_holderA)
+cleaned_imps_holderA[delinquents3A, "vangle_A"] = predict(anglefromangleb, newdata = cleaned_imps_holderA[delinquents3A,])
+```
+
+and vangle_B from A
+```{r}
+delinquents3B= which(is.na(cleaned_imps_holderA$vangle_B))
+angleBfromangle = lm(vangle_B ~ speed_A + speed_B + vangle_A, data = cleaned_imps_holderA)
+cleaned_imps_holderA[delinquents3B, "vangle_B"] = predict(angleBfromangle, newdata = cleaned_imps_holderA[delinquents3B,])
+```
+Now I have a full, clean data set with no NA values
+
+## Inspecting the differences in sensors
+```{r}
+cleanA_mean = mean(cleaned_imps_holderA$speed_A)
+cleanB_mean = mean(cleaned_imps_holderA$speed_B)
+big_mean = (cleanA_mean + cleanB_mean) / 2 ## unweighted mean
+big_mean
+mean_diff = cleanA_mean - cleanB_mean
+mean_diff
+```
+So on average, speed_A is about 9 mph higher than speed_B.
+
+## Data Wrangling and Final Set Creation
+```{r}
+avg_cleaned_imps_holderA = cleaned_imps_holderA |>
+  mutate(avg_speed = (speed_A + speed_B) / 2) 
+## first attempt generating an average speed variable
+head(avg_cleaned_imps_holderA, 15)
+```
+
+```{r}
+batter_averages = cleaned_imps_holderA |>
+  group_by(batter) |>
+  summarise(mean(speed_A), mean(speed_B)) ## inspecting the means for each batter
+head(batter_averages, 15)
+```
+
+## Final Data Set Creation
+```{r}
+xVelo_set = cleaned_imps_holderA |>
+  group_by(batter, hittype) |>
+  mutate(avg_speed = (speed_A + speed_B) / 2) |>
+  summarise(xVelo = mean(avg_speed)) |>
+  pivot_wider(names_from = hittype, names_sep = "_", values_from = xVelo) |>
+  select(-U) |>
+  rowwise() |>
+  mutate(batter_xVelo = mean(c_across(where(is.double)), na.rm = TRUE)) ## creating row means column while removing any NA values
+head(xVelo_set, 15)
+```
+```{r}
+xVelo_set |> 
+  select(batter, batter_xVelo) ## final set with each expected exit velo value for each batter
+```
+
+## Write-up
+For this project, I first opted to solve the issue of missing data. I elected to impute for the missing data points using regression imputation from the recorded data points. For the batters who had the measurements from B and not A, I used the recorded measurements from B(both speed and launch angle) to predict the speed that A would have been. There exist strong linear relationships in this data set between the measurements from B and the speed measurement of A, so regression imputation was appropriate and effective. I explored each possible relationship, but using the speed from B and launch angle from B was the best model. I did the opposite for the rows missing measurements from sensor B. I used the measured values from A and imputed the speed values of sensor B. In the case that a batter did not have values from either sensor A or B, I elected to remove them completely. Only 0.7% of the data was missing both A and B measurements, which fits the level for complete case analysis, so removing them would preserve all information in the data. After removal of the rows missing all data and imputation for each of the remaining missing measurements, I had a full data set with which to perform analysis. With the full data set, I was able to wrangle and pivot the set as needed. I opted to generate an average exit velocity for each hit result for each batter. I grouped by hit type and batter, created an average velocity variable by averaging the speed measurements from A and B, then pivoted the set so that each batter had his own row and set of average velocities. I ended up just averaging the A and B measurements to get a number in the middle. Next, using the rowwise function, I created an expected velocity number for each batter across all hit results. My final dataframe includes the measurement of the exit velocity for each hit result and an overall average exit velocity for each batter. Not every batter had data for every hit type, so some values are NA in the final set. For example, Batter 9 had no fly balls recorded, so there is no expected exit velocity measurement for Batter 9’s fly balls. This fact, however, does not affect his expected average exit velocity, which takes into account only his recorded exit velocities. Each expected exit velocity can be indexed for each individual batter. In the code, I only supplied the first 15 rows of each dataframe, but my code can be reproduced and the same results can be found. 
+

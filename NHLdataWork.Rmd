@@ -1,0 +1,345 @@
+---
+title: "Nhl data analysis"
+author: "Owen McGinnis"
+date: "2025-02-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+situations- down 2 goals, down 1 goal, up a goal, up 2 goals
+-also game times, first second third
+
+penalty killing forwards - coaches
+library()
+```{r}
+library(tidyverse)
+library(rvest)
+library(data.table)
+library(dplyr)
+```
+```{r}
+years2 = 1997:2023
+years2 = years2[years2 != "2004"] ##removing the 2004-05 season
+full_years = rep(NA, length(years2))
+for(i in 1:length(years2)){
+  full_years[i] = paste0(years2[i], "-" , substr((years2[i]+1),3,4))
+}
+full_years1 = as.character(full_years)
+
+forwards = rep(NA,length(years2))
+forwards_df = list()
+df_list = list()
+
+for(i in 1:length(years2)){
+  link = paste0("https://www.quanthockey.com/nhl/seasons/",full_years1[i],"-nhl-forwards-playoff-stats.html")
+  url = read_html(link)
+  
+  forwards = url |>
+    html_elements("table") |>
+    html_table(header = FALSE)
+  
+  forwards_df = rbindlist(forwards)
+  forwards_df = forwards_df |>
+    mutate(season = full_years1[i])
+  forwards_df = forwards_df[-c(1,2),]
+  df_list[[i]] = forwards_df  
+}
+final_df = rbindlist(df_list)
+cut_df = final_df |>
+  select(X3,X4, X7,X13,X16,X29,X49,X50,X51,season)
+colnames(cut_df) = c("Name", "team", "games_played", "TOI", "SHTOI", "SH_pts", "FOW", "FOL", "FOPer", "Season")
+cut_df = cut_df |>
+  mutate(games = as.integer(games_played), sh_pts = as.integer(SH_pts), FOWin = as.integer(FOW), FOLoss = as.integer(FOL), FOPercent = as.double(substr(FOPer,1,5)), season_ID = as.integer(substr(Season,1,4))) |>
+  mutate(toi = as.integer(sub(":.*", "", TOI)) * 60 + as.integer(sub(".*:", "", TOI))) |>
+  mutate(shtoi = as.integer(sub(":.*", "", SHTOI)) * 60 + as.integer(sub(".*:", "", SHTOI))) |>
+  mutate(seasonID = as.integer(season_ID + 1)) |>
+  mutate(sh_percent = as.double(shtoi/toi)) |>
+  select(Name, team, games, toi,shtoi, sh_pts, FOWin, FOLoss, FOPercent, seasonID, sh_percent)
+```
+```{r}
+cut_df
+```
+
+
+```{r}
+cut_df |>
+  filter(team == "CAR") |>
+  arrange(FOPercent)
+```
+```{r}
+yoffs2016 |>
+  filter(situation == "4on5")  |>
+  filter(position != "D") |>
+  select(c(season, name,icetime,faceoffsWon, faceoffsLost, I_F_shifts,I_F_oZoneShiftStarts, I_F_dZoneShiftStarts,I_F_neutralZoneShiftStarts,I_F_flyShiftStarts)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+  filter(icetime != 0) 
+```
+```{r}
+years = as.character(2009:2023)
+yoffs_list = list()
+yoffs_df = list()
+for(i in 1:length(years)){
+  yoff_name = paste("yoffs", years[i], sep="")
+  yoffs = get(yoff_name)
+  yoffs_list[i] = yoffs |>
+  filter(situation == "4on5")  |>
+  filter(position != "D") |>
+  select(c(season, name,icetime,faceoffsWon, faceoffsLost, I_F_shifts,I_F_oZoneShiftStarts, I_F_dZoneShiftStarts,I_F_neutralZoneShiftStarts,I_F_flyShiftStarts)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+  filter(icetime != 0) 
+}
+```
+
+
+```{r}
+the_list = list(yoffs2009,yoffs2010, yoffs2011, yoffs2012, yoffs2013, yoffs2014, yoffs2015, yoffs2016, yoffs2017, yoffs2018, yoffs2019, yoffs2020, yoffs2021, yoffs2022, yoffs2023)
+final_list = rbindlist(the_list)
+final_df = final_list |>
+  filter(situation == "4on5")  |>
+  filter(position != "D") |>
+  group_by(season, team) |>
+  select(c(season, games_played, team, name,icetime,faceoffsWon, faceoffsLost)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+  filter(icetime != 0) 
+final_df$season = final_df$season + 1
+```
+```{r}
+winners = data.frame(season = as.double(2010:2024), winner = c("CHI", "BOS", "L.A", "CHI", "L.A", "CHI", "PIT", "PIT", "WSH", "STL", "T.B", "T.B", "COL", "VGK", "FLA"))
+winners
+```
+
+```{r}
+final_df |> 
+  mutate(toi_game = icetime/games_played) |>
+  arrange(desc(games_played)) |>
+  filter(games_played >= 4 )
+##potential confounding with teams taking more penalties, maybe standardize or do short handed toi per penalty by each team
+```
+```{r}
+the_list = list(yoffs2009,yoffs2010, yoffs2011, yoffs2012, yoffs2013, yoffs2014, yoffs2015, yoffs2016, yoffs2017, yoffs2018, yoffs2019, yoffs2020, yoffs2021, yoffs2022, yoffs2023)
+final_list = rbindlist(the_list)
+adv_stats = final_list |> 
+  filter(situation == "4on5")  |>
+  filter(position != "D") |>
+  filter(icetime != 0) |>
+  group_by(season, team) |>
+  mutate(total_time = sum(icetime)) |>
+  mutate(ice_share = (icetime/total_time)*100) |>
+  mutate(toi_game = icetime/games_played) |>
+  mutate(fo_total = faceoffsWon + faceoffsLost) |>
+  mutate(fo_perc = faceoffsWon/fo_total) |>
+  filter(games_played >= 4) |>
+  select(c(season, team, position, name, icetime,toi_game, fo_perc, fo_total,  OnIce_A_xGoals, OnIce_A_goals, OnIce_A_flurryAdjustedxGoals, OnIce_A_highDangerShots, OnIce_A_unblockedShotAttempts, ice_share, I_F_takeaways, shotsBlockedByPlayer, games_played)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+    mutate(goals_against_above_ex = OnIce_A_xGoals - OnIce_A_goals) |>
+  mutate(shots_per_toi = OnIce_A_unblockedShotAttempts/ icetime) |>
+  filter(icetime >= 60) |>
+  ungroup()
+adv_stats$season = adv_stats$season + 1
+adv_stats = adv_stats |>
+  left_join(winners, join_by(season)) |>
+  mutate(won_cup = ifelse(team == winner, TRUE, FALSE))
+```
+
+
+```{r}
+adv_stats |>
+  filter(toi_game >= 80) |>
+  mutate(goals_against_toi = OnIce_A_goals / icetime) |>
+  mutate(icetime_min = as.double(icetime / 60)) |>
+  mutate(shots_against_toi_min = OnIce_A_unblockedShotAttempts/ icetime_min) |>
+  arrange(shots_against_toi_min) |>
+  select(c(season,team,name,shots_against_toi_min))
+```
+
+Penalty kill plus = unblockedShotAgainstAvg + FOper + percentageShiftsInDZone + exGoalsAgainst + icetimeshare 
+
+```{r}
+nrow(adv_stats)
+```
+
+```{r}
+center_coeff = adv_stats |>
+  filter(position == "C") |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer))*ice_share))/games_played) |>
+  select(c(season,name,team, coefficient, position, won_cup)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+
+```{r}
+plotly::ggplotly(ggplot(center_coeff, aes(x = season, y = coefficient)) + geom_point() + scale_x_continuous(breaks = 2010:2024) + ylim(min = -2,max = 20) + labs(title = "Shorthanded Coefficients of Centers in the Playoffs from 2010-2024"))
+```
+```{r}
+knitr::kable(center_coeff, col.names = c("Season", "Player", "Team", "SH Coefficient", "Position", "Won Cup?") )
+```
+```{r}
+knitr::kable(winger_coeff, col.names = c("Season", "Player", "Team", "SH Coefficient", "Position", "Won Cup?") )
+```
+
+
+```{r}
+winger_coeff = adv_stats |>
+  filter(position != "C") |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer))*ice_share))/games_played) |>
+  select(c(season,name,team, coefficient, position, won_cup)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+x = rbind(1,first_coeff$coefficient)
+hist(first_coeff$coefficient, breaks = 12, probability = TRUE) 
+abline(v = 0.1559939, col = "red")
+curve(dchisq(x,df = 4), from = min(x), to = max(x), n = nrow(first_coeff)- 1, add = TRUE, col = "red")
+```
+
+
+```{r}
+first_coeff |>
+  summarise(median(coefficient))
+```
+
+```{r}
+adv_stats |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +    + shotsBlockedByPlayer))*ice_share))/games_played) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+Dmen = final_list |>
+  filter(situation == "4on5")  |>
+  filter(position == "D") |>
+  filter(icetime != 0) |>
+  group_by(season, team) |>
+  mutate(total_time = sum(icetime)) |>
+  mutate(ice_share = (icetime/total_time)*100) |>
+  mutate(toi_game = icetime/games_played) |>
+  filter(games_played >= 4) |>
+  select(c(season, team, position, name, icetime,toi_game,  OnIce_A_xGoals, OnIce_A_goals, OnIce_A_flurryAdjustedxGoals, OnIce_A_highDangerShots, OnIce_A_unblockedShotAttempts, ice_share, I_F_takeaways, shotsBlockedByPlayer, games_played)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+    mutate(goals_against_above_ex = OnIce_A_xGoals - OnIce_A_goals) |>
+  mutate(shots_per_toi = OnIce_A_unblockedShotAttempts/ icetime) |>
+  filter(icetime >= 60) |>
+  ungroup()
+Dmen$season = Dmen$season + 1
+Dmen = Dmen |>
+  left_join(winners, join_by(season)) |>
+  mutate(won_cup = ifelse(team == winner, TRUE, FALSE))
+dmen_coeff = Dmen |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer))*ice_share))/games_played) |>
+  select(c(season,name,team, coefficient, position, won_cup)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+knitr::kable(dmen_coeff)
+```
+
+```{r}
+plotly::ggplotly(ggplot(dmen_coeff, aes(x = season, y = coefficient)) + geom_point() + ylim(min = 10, max = 24))
+```
+
+```{r}
+hist(dmen_coeff$coefficient, prob = TRUE)
+curve(dchisq(x,df = 4), from = min(x), to = max(x), n = nrow(dmen_coeff), add = TRUE, col = "red")
+```
+```{r}
+Dmen_total = Dmen |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer)))*ice_share/games_played)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+hist(Dmen$goals_against_above_ex, prob = TRUE) 
+```
+
+```{r}
+Dmen_total |>
+  mutate(pre_adjust = ((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer)) |>
+  select(c(name, ice_share, games_played, pre_adjust, coefficient))
+```
+
+```{r}
+ggplot(Dmen_total,(aes(x = coefficient, y = games_played))) + geom_point() + stat_smooth(method = "lm", se= FALSE)
+```
+
+```{r}
+ggplot(Dmen_total,(aes(x = coefficient, y = shotsBlockedByPlayer  ))) + geom_point() + stat_smooth(method = "lm",formula = y~x, se= FALSE)
+```
+## Regular Season
+```{r}
+the_reg_list = list(Reg2008, Reg2009, Reg2010, Reg2011, Reg2012, Reg2013, Reg2014, Reg2015, Reg2016, Reg2017, Reg2018, Reg2019, Reg2020, Reg2021, Reg2022, Reg2023)
+final_reg_list = rbindlist(the_reg_list)
+adv_stats_reg = final_reg_list |> 
+  filter(situation == "4on5")  |>
+  filter(position != "D") |>
+  filter(icetime != 0) |>
+  group_by(season, team) |>
+  mutate(total_time = sum(icetime)) |>
+  mutate(ice_share = (icetime/total_time)*100) |>
+  mutate(toi_game = icetime/games_played) |>
+  mutate(fo_total = faceoffsWon + faceoffsLost) |>
+  mutate(fo_perc = faceoffsWon/fo_total) |>
+  filter(games_played >= 10) |>
+  select(c(season, team, position, name, icetime,toi_game, fo_perc, fo_total,  OnIce_A_xGoals, OnIce_A_goals, OnIce_A_flurryAdjustedxGoals, OnIce_A_highDangerShots, OnIce_A_unblockedShotAttempts, ice_share, I_F_takeaways, shotsBlockedByPlayer, games_played)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+    mutate(goals_against_above_ex = OnIce_A_xGoals - OnIce_A_goals) |>
+  mutate(shots_per_toi = OnIce_A_unblockedShotAttempts/ icetime) |>
+  filter(icetime >= 60) |>
+  ungroup()
+forward_coeff = adv_stats_reg |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer))*ice_share))/games_played) |>
+  select(c(season,name,team, coefficient, position)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+the_reg_def_list = list(Reg2008, Reg2009, Reg2010, Reg2011, Reg2012, Reg2013, Reg2014, Reg2015, Reg2016, Reg2017, Reg2018, Reg2019, Reg2020, Reg2021, Reg2022, Reg2023)
+final_reg_def_list = rbindlist(the_reg_def_list)
+adv_stats_reg_def = final_reg_def_list |> 
+  filter(situation == "4on5")  |>
+  filter(position == "D") |>
+  filter(icetime != 0) |>
+  group_by(season, team) |>
+  mutate(total_time = sum(icetime)) |>
+  mutate(ice_share = (icetime/total_time)*100) |>
+  mutate(toi_game = icetime/games_played) |>
+  filter(games_played >= 10) |>
+  select(c(season, team, position, name, icetime,toi_game,  OnIce_A_xGoals, OnIce_A_goals, OnIce_A_flurryAdjustedxGoals, OnIce_A_highDangerShots, OnIce_A_unblockedShotAttempts, ice_share, I_F_takeaways, shotsBlockedByPlayer, games_played)) |> ##defensive stats(on ice against stats), maybe shift stats(where start, defensive zone), faceoff stats
+    mutate(goals_against_above_ex = OnIce_A_xGoals - OnIce_A_goals) |>
+  mutate(shots_per_toi = OnIce_A_unblockedShotAttempts/ icetime) |>
+  filter(icetime >= 60) |>
+  ungroup()
+defense_coeff = adv_stats_reg_def |>
+  mutate(coefficient = (((((OnIce_A_flurryAdjustedxGoals - OnIce_A_goals) /  OnIce_A_unblockedShotAttempts) + (I_F_takeaways +  shotsBlockedByPlayer))*ice_share))/games_played) |>
+  select(c(season,name,team, coefficient, position)) |>
+  arrange(desc(coefficient)) |>
+  filter(is.na(coefficient) == FALSE)
+```
+
+```{r}
+forward_coeff |>
+  arrange(desc(coefficient))
+```
+```{r}
+defense_coeff |>
+  group_by(season) |>
+  mutate(med = median(coefficient)) |>
+  mutate(iqr = IQR(coefficient)) |>
+  mutate(PK_plus = (coefficient - med)/ (1.5* iqr)) |> ##idk if this is right cuz its z score but idk if its different with a skewed distribution
+  ungroup() |>
+  arrange(desc(PK_plus))
+```
+
+Could break down into top 25 or top 25% or 10% in each given season and examine consistency
+
+Let's look at this season
+## This Season
+Ratio of goals against above expected to shot attempts(how many goals above expected per shot attempt) added to takeaways and shot blocks(hustle stats) all per game
+
+find a way to include faceoffs
+
+Consider 1-GAax/shot attempts
